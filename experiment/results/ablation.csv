@@ -1,0 +1,18 @@
+component,from,to,delta_test_acc,delta_macro_f1,mmac_reduction_x,size_reduction_x,cpu_speedup_x
+1: INT8 PTQ on the original (224),E01_dense224_fp32,E02_dense224_int8,-0.08,-0.08,1.0,3.96,1.83
+6: 224 -> 64 (CE only),E01_dense224_fp32,E03_res64_ce_fp32,-0.64,-0.62,12.25,1.0,4.1
+6: 64 vs 96 resolution,E03_res64_ce_fp32,E04_res96_ce_fp32,0.54,0.55,0.44,1.0,0.69
+3: distillation at 64,E03_res64_ce_fp32,E05_res64_kd_fp32,-0.05,-0.06,1.0,1.0,1.01
+1: INT8 PTQ at 64,E05_res64_kd_fp32,E06_res64_kd_int8,-0.52,-0.52,1.0,3.96,2.8
+2: prune 30%,E06_res64_kd_int8,E08_prune30_kd_int8,0.07,0.06,2.17,2.1,1.3
+2: prune 50%,E06_res64_kd_int8,E09_prune50_kd_int8,-0.69,-0.68,3.76,3.92,1.68
+2: prune 70%,E06_res64_kd_int8,E10_prune70_kd_int8,-6.13,-6.34,11.94,11.17,2.19
+5 vs 2: low-rank vs pruning at equal MACs,E09_prune50_kd_int8,E11_lowrank_kd_int8,0.51,0.49,1.06,1.09,0.31
+3: distillation in the final recipe (low-rank + QAT),E13_qat_lowrank_ce_int8,E12_qat_lowrank_kd_int8,0.59,0.57,1.0,1.0,0.87
+3: distillation in low-rank + PTQ,E13_lowrank_ce_int8,E11_lowrank_kd_int8,0.29,0.27,1.0,1.0,1.14
+QAT vs PTQ on 30% pruning,E08_prune30_kd_int8,E14_qat_prune30_kd_int8,0.03,0.04,1.0,1.0,0.45
+3: distillation in 30% pruning + QAT,E20_qat_prune30_ce_int8,E14_qat_prune30_kd_int8,-0.02,-0.04,1.0,1.0,0.42
+"5 vs 2 at ~38 MMAC, QAT, labels only",E23_qat_prune50_ce_int8,E13_qat_lowrank_ce_int8,1.01,0.96,1.06,1.09,0.71
+"6: 96 vs 64 input, 30% pruning + QAT",E20_qat_prune30_ce_int8,E21_qat_res96_prune30_ce_int8,0.69,0.72,0.44,1.0,0.63
+"6: 96 vs 64 input, low-rank + QAT",E13_qat_lowrank_ce_int8,E22_qat_res96_lowrank_ce_int8,0.2,0.2,0.44,1.0,0.74
+QAT vs PTQ,E11_lowrank_kd_int8,E12_qat_lowrank_kd_int8,0.35,0.37,1.0,1.0,2.05

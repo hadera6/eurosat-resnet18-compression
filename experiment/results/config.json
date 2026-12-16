@@ -1,0 +1,91 @@
+{
+  "config": {
+    "checkpoint": "eurosat_resnet18_dense_student_checkpoint.pt",
+    "data_root": "./data",
+    "out_dir": "./results",
+    "experiments": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      20,
+      21,
+      22,
+      23
+    ],
+    "small_size": 64,
+    "mid_size": 96,
+    "epochs": 10,
+    "epochs_qat": 5,
+    "batch_size": 256,
+    "lr": 0.02,
+    "lr_qat": 0.001,
+    "weight_decay": 0.0005,
+    "warmup_epochs": 0.5,
+    "kd_temperature": 4.0,
+    "kd_alpha": 0.7,
+    "amp": true,
+    "calib_images": 2048,
+    "quant_backend": "x86",
+    "latency_threads": 4,
+    "latency_runs": 100,
+    "seed": 42,
+    "smoke": false,
+    "repeat_seeds": [
+      43,
+      44
+    ]
+  },
+  "environment": {
+    "torch": "2.14.1+cu130",
+    "python": "3.13.16",
+    "device": "Tesla T4",
+    "cpu_count": 2,
+    "teacher_input": 224
+  },
+  "devices": {
+    "MAX78000": {
+      "weight_mem_kb": 442,
+      "ram_mb": null,
+      "gops": 2,
+      "mmac_budget": 50,
+      "precision": {
+        "fp32": "no",
+        "int8": "no"
+      },
+      "runtime_overhead_mb": 0
+    },
+    "RaspberryPi5": {
+      "weight_mem_kb": 8388608,
+      "ram_mb": 8192,
+      "gops": 20,
+      "mmac_budget": 500,
+      "precision": {
+        "fp32": "yes",
+        "int8": "runtime-dependent"
+      },
+      "runtime_overhead_mb": 300
+    },
+    "JetsonOrinNano": {
+      "weight_mem_kb": 8388608,
+      "ram_mb": 8192,
+      "gops": 2000,
+      "mmac_budget": 50000,
+      "precision": {
+        "fp32": "yes",
+        "int8": "yes"
+      },
+      "runtime_overhead_mb": 300
+    }
+  }
+}

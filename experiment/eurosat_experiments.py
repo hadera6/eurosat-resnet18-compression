@@ -1,57 +1,40 @@
-"""Assignment 2 - EuroSAT model compression: filter experiments (Colab, GPU).
+"""Assignment 2 - EuroSAT model compression: experiments.
 
-Runs the 12 filter experiments on the provided dense ResNet-18 and collects every
-piece of evidence needed to choose candidate models later.
+Runs the compression experiments on the provided ResNet-18 and writes every result
+(CSV/JSON tables, hardware check, ablation, seeds, plots) to one results folder.
+Experiment numbers are kept from the full study, so some numbers are skipped.
 
-  E01  dense ResNet-18, 224, FP32                       baseline
-  E02  E01 + INT8 PTQ                                    1
-  E03  fine-tuned at 64x64, cross-entropy only           6
-  E04  fine-tuned at 96x96, cross-entropy only           6 (other resolution)
-  E05  fine-tuned at 64x64 with distillation             6 + 3      <- reused checkpoint
-  E06  E05 + INT8 PTQ                                    6 + 3 + 1
-  E07  E05 pruned 50%, recovered with CE only, INT8      6 + 2 + 1  (no distillation)
-  E08  E05 pruned 30%, recovered with KD, INT8           6 + 3 + 2 + 1
-  E09  E05 pruned 50%, recovered with KD, INT8           6 + 3 + 2 + 1
-  E10  E05 pruned 70%, recovered with KD, INT8           6 + 3 + 2 + 1
-  E11  E05 low-rank (SVD) at the MACs of E09, KD, INT8   6 + 3 + 5 + 1
-  E12  QAT instead of PTQ on one of E08-E11              6 + 3 + 2/5 + QAT
+Baseline and single methods
+  E01  provided ResNet-18, 224x224, FP32                       baseline
+  E02  E01 + INT8 post-training quantization (PTQ)             quantization alone
+  E03  fine-tuned at 64x64, labels only                        input reduction
+  E04  fine-tuned at 96x96, labels only                        input reduction (other size)
+  E05  fine-tuned at 64x64 with distillation                   base for E06-E12
+  E06  E05 + INT8 PTQ
+  E08  E05 pruned 30 %, recovered, INT8 PTQ                    pruning
+  E09  E05 pruned 50 %, recovered, INT8 PTQ                    stronger pruning
+  E10  E05 pruned 70 %, recovered, INT8 PTQ                    strongest pruning
+  E11  E05 low-rank (SVD) at the compute of E09, INT8 PTQ      low-rank factorization
+  E12  E11 + quantization-aware training (QAT)                 selected method (Method 1)
 
-Extra ablations (second run, need the saved models of the first run):
-  E13  E12 without any distillation (from E03, CE recovery, CE QAT)   6 + 5 + QAT
-  E14  QAT on E08 (30% pruning)                                       6 + 3 + 2 + QAT
-  E15  E08 and E12 repeated with seeds 43 and 44 (-> seeds.csv)
-  E16  30% pruning without any distillation (from E03)                6 + 2 + 1
-  E17  low-rank at E08's MACs (~68 MMAC), KD, PTQ and QAT             6 + 3 + 5 + 1/QAT
-  E18  96x96 input with KD, low-rank (E11's ranks), PTQ and QAT       6 + 3 + 5 + 1/QAT
-  E19  50% pruning with 20 instead of 10 recovery epochs              6 + 3 + 2 + 1
+Checks behind the selection (build on models from E01-E12 in the same run)
+  E13  E12 without distillation (from E03)                     effect of distillation
+  E14  E08 + QAT                                               Method 2: 64x64 + 30 % pruning
+  E15  E08 and E12 repeated with seeds 43 and 44               run-to-run spread (seeds.csv)
+  E20  64x64 + 30 % pruning + QAT, labels only (vs E14)        effect of distillation
+  E21  96x96 + 30 % pruning + QAT, labels only                 Method 3
+  E22  96x96 + low-rank + QAT, labels only                     Method 4
+  E23  64x64 + 50 % pruning + QAT, labels only (vs E13)        pruning vs low-rank, equal compute
 
-Final checks, labels only (distillation showed no significant effect):
-  E20  64x64 + 30% pruning + QAT without distillation (vs E14)        6 + 2 + QAT
-  E21  96x96 + 30% pruning + QAT                                      6 (96) + 2 + QAT
-  E22  96x96 + low-rank + QAT                                         6 (96) + 5 + QAT
-  E23  64x64 + 50% pruning + QAT (vs low-rank at equal compute)       6 + 2 + QAT
+The final model is built separately by compress_eurosat_final.py (64x64 + low-rank + QAT).
 
-Final model (built separately by compress_eurosat_final.py):
-  64x64 + low-rank + QAT, as in E12 (37 MMAC, 2.4 MB, 96.9% over 4 runs)
+No models are saved: experiments that build on earlier ones (e.g. pruning on E05) use the
+model kept in memory, so run them in the same call as their prerequisites. Results are
+written to results.csv after every model, so a stopped run keeps what it finished.
 
-Speed settings: whole dataset kept in GPU memory (augmentation on the GPU), mixed
-precision (AMP) training, batch size 256, 10 epochs, E06-E11 reuse E05.
-
-Outputs (in --out-dir, default ./results):
-  results.csv / results.json   one row per model: accuracy, macro-F1, params, size,
-                               MMAC, peak activation memory, CPU latency, estimates
-  per_class_accuracy.csv       accuracy of every class for every model
-  ablation.csv                 effect of each component (pairwise comparisons)
-  hardware_check.csv           every model x every device, pass/fail per constraint
-  training_history.json        loss and validation accuracy per epoch
-  plots/                       trade-off, training curves, ablation, confusion matrices
-  models/                      saved models (TorchScript INT8 + FP32 checkpoints)
-  config.json                  every setting + environment, for reproducibility
-
-Usage:
-  python eurosat_experiments.py                         # all 12 experiments
-  python eurosat_experiments.py --experiments 1 5 6 9   # a subset (results are merged)
-  python eurosat_experiments.py --smoke                 # quick test on fake data
+Usage
+  python eurosat_experiments.py                  # all 18 experiments (~2-3 h on a T4)
+  python eurosat_experiments.py --smoke          # quick end-to-end test on fake data
 """
 from __future__ import annotations
 
@@ -81,7 +64,8 @@ for _cat in (UserWarning, DeprecationWarning, FutureWarning):
 log = logging.getLogger("eurosat")
 
 NUM_CLASSES = 10
-NATIVE_SIZE = 64  # EuroSAT images are 64x64 RGB
+EXPERIMENTS = [1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 20, 21, 22, 23]
+NATIVE_SIZE = 64  # size at which images are stored in memory
 
 # Hardware from the assignment sheet (design values, not manufacturer peaks).
 DEVICES = {
@@ -94,7 +78,6 @@ DEVICES = {
 }
 MAX_LATENCY_MS = 50.0
 
-
 # --------------------------------------------------------------------------- #
 # Configuration
 # --------------------------------------------------------------------------- #
@@ -103,7 +86,7 @@ class Config:
     checkpoint: str = "eurosat_resnet18_dense_student_checkpoint.pt"
     data_root: str = "./data"
     out_dir: str = "./results"
-    experiments: list[int] = field(default_factory=lambda: list(range(1, 13)))
+    experiments: list[int] = field(default_factory=lambda: list(EXPERIMENTS))
     small_size: int = 64
     mid_size: int = 96
     epochs: int = 10
@@ -118,7 +101,6 @@ class Config:
     amp: bool = True
     calib_images: int = 2048
     quant_backend: str = "x86"          # "qnnpack" for ARM (Raspberry Pi)
-    qat_source: str = "auto"            # auto, E08, E09, E10 or E11
     repeat_seeds: list[int] = field(default_factory=lambda: [43, 44])  # E15: extra seeds for E08/E12
     latency_threads: int = 4            # Raspberry Pi 5 has 4 cores
     latency_runs: int = 100
@@ -436,7 +418,7 @@ def train_model(model: nn.Module, teacher: nn.Module | None, data: GPUData, size
 # Metrics
 # --------------------------------------------------------------------------- #
 def evaluate(model: nn.Module, data: GPUData, part: str, size: int, device: torch.device) -> dict:
-    """Accuracy, macro-F1, per-class accuracy and confusion matrix.
+    """Accuracy and macro-F1 (from the confusion matrix).
     The model is moved BEFORE entering inference mode: moving it inside would turn its
     weights into inference tensors that can no longer be trained."""
     model.eval().to(device)
@@ -450,8 +432,7 @@ def evaluate(model: nn.Module, data: GPUData, part: str, size: int, device: torc
     cm.index_put_((t, p), torch.ones_like(t), accumulate=True)
     tp = cm.diag().float()
     f1 = (2 * tp / (cm.sum(0) + cm.sum(1)).clamp(min=1).float()).mean().item()
-    per_class = (tp / cm.sum(1).clamp(min=1).float()).tolist()
-    return {"acc": (p == t).float().mean().item(), "f1": f1, "per_class": per_class, "cm": cm.numpy()}
+    return {"acc": (p == t).float().mean().item(), "f1": f1}
 
 
 def count_params(model: nn.Module) -> int:
@@ -509,23 +490,28 @@ def cpu_latency_ms(model: nn.Module, size: int, cfg: Config) -> tuple[float, int
 # --------------------------------------------------------------------------- #
 # Results store, reporting and plots
 # --------------------------------------------------------------------------- #
+NUMERIC = {"input_size", "val_acc", "test_acc", "macro_f1", "params", "weights_kb", "file_kb", "mmac",
+           "peak_act_kb", "cpu_latency_ms", "cpu_threads", "est_ms_MAX78000", "est_ms_RaspberryPi5",
+           "est_ms_JetsonOrinNano", "train_seconds"}
+
+
 class Store:
-    """Keeps results on disk so subsets of experiments can be run and merged later."""
+    """Keeps results in results.csv, so the experiments can be run in parts and merged."""
 
     def __init__(self, out: Path):
         self.out = out
-        for sub in ("models", "plots", "plots/confusion"):
-            (out / sub).mkdir(parents=True, exist_ok=True)
-        self.rows: dict[str, dict] = self._read("results.json", {})
-        self.history: dict[str, list] = self._read("training_history.json", {})
-
-    def _read(self, name: str, default):
-        p = self.out / name
-        return json.loads(p.read_text()) if p.exists() else default
+        (out / "plots").mkdir(parents=True, exist_ok=True)
+        self.rows: dict[str, dict] = {}
+        p = out / "results.csv"
+        if p.exists():
+            with open(p, newline="") as f:
+                for r in csv.DictReader(f):
+                    for k in NUMERIC & r.keys():
+                        r[k] = float(r[k]) if "." in r[k] else int(r[k])
+                    self.rows[r["name"]] = r
 
     def save(self) -> None:
-        (self.out / "results.json").write_text(json.dumps(self.rows, indent=2))
-        (self.out / "training_history.json").write_text(json.dumps(self.history, indent=2))
+        write_csv(self.out / "results.csv", sorted(self.rows.values(), key=lambda r: r["name"]))
 
 
 def measure(store: Store, data: GPUData, cfg: Config, *, exp: str, name: str, methods: str,
@@ -547,11 +533,9 @@ def measure(store: Store, data: GPUData, cfg: Config, *, exp: str, name: str, me
         "cpu_latency_ms": round(latency, 2), "cpu_threads": threads,
         **{f"est_ms_{d}": round(mmac * 2 / spec["gops"], 2) for d, spec in DEVICES.items()},
         "train_seconds": round(train_seconds, 1),
-        "per_class_acc": [round(a * 100, 2) for a in test["per_class"]], "notes": notes,
+        "notes": notes,
     }
     store.rows[name] = row
-    np.save(store.out / "plots" / "confusion" / f"{name}.npy", test["cm"])
-    plot_confusion(test["cm"], data.classes, name, store.out / "plots" / "confusion" / f"{name}.png")
     store.save()
     log.info("  %-28s test=%6.2f%%  val=%6.2f%%  %8.1f MMAC  %9.1f KB  cpu=%7.2f ms",
              name, row["test_acc"], row["val_acc"], row["mmac"], row["file_kb"], row["cpu_latency_ms"])
@@ -590,21 +574,14 @@ ABLATIONS = [  # (what is measured, from, to)
     ("6: 64 vs 96 resolution", "E03_res64_ce_fp32", "E04_res96_ce_fp32"),
     ("3: distillation at 64", "E03_res64_ce_fp32", "E05_res64_kd_fp32"),
     ("1: INT8 PTQ at 64", "E05_res64_kd_fp32", "E06_res64_kd_int8"),
-    ("3: distillation during pruning recovery (50%)", "E07_prune50_ce_int8", "E09_prune50_kd_int8"),
     ("2: prune 30%", "E06_res64_kd_int8", "E08_prune30_kd_int8"),
     ("2: prune 50%", "E06_res64_kd_int8", "E09_prune50_kd_int8"),
     ("2: prune 70%", "E06_res64_kd_int8", "E10_prune70_kd_int8"),
     ("5 vs 2: low-rank vs pruning at equal MACs", "E09_prune50_kd_int8", "E11_lowrank_kd_int8"),
-    # second run (E13-E19)
+    # checks behind the selection (E13-E23)
     ("3: distillation in the final recipe (low-rank + QAT)", "E13_qat_lowrank_ce_int8", "E12_qat_lowrank_kd_int8"),
     ("3: distillation in low-rank + PTQ", "E13_lowrank_ce_int8", "E11_lowrank_kd_int8"),
-    ("3: distillation in 30% pruning", "E16_prune30_ce_int8", "E08_prune30_kd_int8"),
     ("QAT vs PTQ on 30% pruning", "E08_prune30_kd_int8", "E14_qat_prune30_kd_int8"),
-    ("5 vs 2: low-rank vs pruning at E08's MACs (PTQ)", "E08_prune30_kd_int8", "E17_lowrank68_kd_int8"),
-    ("5 vs 2: low-rank vs pruning at E08's MACs (QAT)", "E14_qat_prune30_kd_int8", "E17_qat_lowrank68_kd_int8"),
-    ("6: 96 vs 64 input for low-rank + QAT", "E12_qat_lowrank_kd_int8", "E18_qat_res96_lowrank_kd_int8"),
-    ("training length: 20 vs 10 epochs (50% pruning)", "E09_prune50_kd_int8", "E19_prune50_kd_20ep_int8"),
-    # final checks (E20-E23)
     ("3: distillation in 30% pruning + QAT", "E20_qat_prune30_ce_int8", "E14_qat_prune30_kd_int8"),
     ("5 vs 2 at ~38 MMAC, QAT, labels only", "E23_qat_prune50_ce_int8", "E13_qat_lowrank_ce_int8"),
     ("6: 96 vs 64 input, 30% pruning + QAT", "E20_qat_prune30_ce_int8", "E21_qat_res96_prune30_ce_int8"),
@@ -659,28 +636,7 @@ def write_csv(path: Path, rows: list[dict]) -> None:
         w.writerows(rows)
 
 
-def plot_confusion(cm: np.ndarray, classes: list[str], title: str, path: Path) -> None:
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-    fig, ax = plt.subplots(figsize=(7, 6))
-    ax.imshow(cm, cmap="Blues")
-    ax.set_xticks(range(len(classes)), classes, rotation=60, ha="right", fontsize=7)
-    ax.set_yticks(range(len(classes)), classes, fontsize=7)
-    for i in range(cm.shape[0]):
-        for j in range(cm.shape[1]):
-            if cm[i, j]:
-                ax.text(j, i, int(cm[i, j]), ha="center", va="center", fontsize=6,
-                        color="white" if cm[i, j] > cm.max() / 2 else "black")
-    ax.set_xlabel("Predicted")
-    ax.set_ylabel("True")
-    ax.set_title(title, fontsize=9)
-    fig.tight_layout()
-    fig.savefig(path, dpi=130)
-    plt.close(fig)
-
-
-def make_reports(store: Store, classes: list[str]) -> None:
+def make_reports(store: Store) -> None:
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -689,10 +645,6 @@ def make_reports(store: Store, classes: list[str]) -> None:
     rows = sorted(store.rows.values(), key=lambda r: r["name"])
     if not rows:
         return
-    flat = [{k: v for k, v in r.items() if k != "per_class_acc"} for r in rows]
-    write_csv(store.out / "results.csv", flat)
-    write_csv(store.out / "per_class_accuracy.csv",
-              [{"model": r["name"], **dict(zip(classes, r["per_class_acc"]))} for r in rows])
     write_csv(store.out / "hardware_check.csv", hardware_rows(rows))
     abl = ablation_rows(store)
     write_csv(store.out / "ablation.csv", abl)
@@ -731,21 +683,7 @@ def make_reports(store: Store, classes: list[str]) -> None:
     fig.savefig(store.out / "plots" / "tradeoff.png", dpi=150)
     plt.close(fig)
 
-    # 2) training curves
-    if store.history:
-        fig, ax = plt.subplots(figsize=(9, 5))
-        for name, hist in sorted(store.history.items()):
-            ax.plot([h["epoch"] for h in hist], [h["val_acc"] for h in hist], marker=".", label=name)
-        ax.set_xlabel("Epoch")
-        ax.set_ylabel("Validation accuracy (%)")
-        ax.grid(True, alpha=0.3)
-        ax.legend(fontsize=7)
-        ax.set_title("Training curves")
-        fig.tight_layout()
-        fig.savefig(store.out / "plots" / "training_curves.png", dpi=150)
-        plt.close(fig)
-
-    # 3) ablation
+    # 2) ablation
     if abl:
         fig, ax = plt.subplots(figsize=(9, 0.5 * len(abl) + 1.5))
         vals = [a["delta_test_acc"] for a in abl]
@@ -780,7 +718,7 @@ class Runner:
             cfg.epochs, cfg.epochs_qat, cfg.latency_runs = 1, 1, 10
         self.out = Path(cfg.out_dir)
         self.store = Store(self.out)
-        self.models = self.out / "models"
+        self.cache: dict[str, nn.Module] = {}  # float models that later experiments start from (memory only)
         self.data = GPUData(self.ckpt, cfg, self.device)
         self.write_config()
 
@@ -800,34 +738,27 @@ class Runner:
         model, hist = train_model(model, self.teacher if kd else None, self.data, size,
                                   epochs or self.cfg.epochs, lr or self.cfg.lr, self.cfg, self.full,
                                   self.cfg.amp if amp is None else amp, qat_freeze)
-        self.store.history[name] = hist
         return model, time.time() - t0
 
-    def _save_float(self, model: nn.Module, name: str) -> None:
-        torch.save(copy.deepcopy(model).cpu(), self.models / f"{name}.pt")
+    def _keep(self, model: nn.Module, name: str) -> None:
+        """Keep a float model in memory for later experiments of the same run (nothing is saved)."""
+        self.cache[name] = copy.deepcopy(model).cpu().eval()
 
-    def _load_float(self, name: str, needed_by: str) -> nn.Module:
-        p = self.models / f"{name}.pt"
-        if not p.exists():
-            raise RuntimeError(f"{needed_by} needs {name}; run that experiment first.")
-        return torch.load(p, map_location="cpu", weights_only=False).eval()
-
-    def _save_int8(self, q: nn.Module, size: int, name: str) -> None:
-        q = q.cpu().eval()
-        with torch.inference_mode():
-            traced = torch.jit.trace(q, torch.zeros(1, 3, size, size))
-        torch.jit.save(traced, str(self.models / f"{name}.pt"))
+    def _get(self, name: str, needed_by: str) -> nn.Module:
+        if name not in self.cache:
+            raise RuntimeError(f"{needed_by} needs {name}: run its experiment in the same call "
+                               f"(models are kept in memory only).")
+        return copy.deepcopy(self.cache[name])
 
     def _int8(self, exp: str, name: str, methods: str, fp32: nn.Module, size: int, notes: str = "") -> None:
         q = quantize_ptq(fp32, self.data, size, self.cfg)
         measure(self.store, self.data, self.cfg, exp=exp, name=name, methods=methods, model=q,
                 float_ref=fp32, size=size, precision="int8", notes=notes or f"PTQ static {self.cfg.quant_backend}")
-        self._save_int8(q, size, name)
 
     def _prune_exp(self, exp: str, ratio: float, kd: bool, base_name: str = "E05_res64_kd_fp32",
-                   epochs: int | None = None, suffix: str = "") -> None:
+                   epochs: int | None = None, suffix: str = "", ptq: bool = True) -> None:
         tag = f"prune{int(ratio * 100)}_{'kd' if kd else 'ce'}{suffix}"
-        base = self._load_float(base_name, exp)
+        base = self._get(base_name, exp)
         pruned = prune_channels(base, ratio, self.small)
         before = evaluate(pruned, self.data, "val", self.small, self.device)["acc"] * 100
         log.info("  val accuracy right after pruning (no recovery): %.2f%%", before)
@@ -837,11 +768,12 @@ class Runner:
                 model=pruned, float_ref=pruned, size=self.small, precision="fp32", train_seconds=secs,
                 notes=f"ratio={ratio}; base={base_name}; recovery={'KD' if kd else 'CE'}, "
                       f"{epochs or self.cfg.epochs} epochs; val right after pruning={before:.2f}%")
-        self._save_float(pruned, f"{exp}_{tag}_fp32")
-        self._int8(exp, f"{exp}_{tag}_int8", methods + "+1", pruned, self.small)
+        self._keep(pruned, f"{exp}_{tag}_fp32")
+        if ptq:
+            self._int8(exp, f"{exp}_{tag}_int8", methods + "+1", pruned, self.small)
 
     def _qat(self, exp: str, name: str, methods: str, fp32: nn.Module, size: int, kd: bool,
-             seed: int | None = None, notes: str = "", save: bool = True) -> None:
+             seed: int | None = None, notes: str = "") -> None:
         """QAT from an FP32 model (KD or labels only), then convert to INT8 and measure."""
         prepared = prepare_qat(fp32, size, self.cfg)
         freeze = max(1, int(self.cfg.epochs_qat * 0.6))
@@ -852,8 +784,6 @@ class Runner:
                 float_ref=fp32, size=size, precision="int8", train_seconds=s,
                 notes=notes or f"QAT {self.cfg.epochs_qat} epochs, {'KD' if kd else 'CE'}, "
                                f"observers frozen from epoch {freeze + 1}")
-        if save:
-            self._save_int8(q, size, name)
 
     def _lowrank(self, name: str, base: nn.Module, target_mmac: float, size: int, kd: bool,
                  seed: int | None = None) -> tuple[nn.Module, float, str]:
@@ -881,7 +811,7 @@ class Runner:
         m, s = self._train("E03_res64_ce", copy.deepcopy(self.teacher), self.small, kd=False)
         measure(self.store, self.data, self.cfg, exp="E03", name="E03_res64_ce_fp32", methods="6",
                 model=m, float_ref=m, size=self.small, precision="fp32", train_seconds=s)
-        self._save_float(m, "E03_res64_ce_fp32")
+        self._keep(m, "E03_res64_ce_fp32")
 
     def e04(self):
         m, s = self._train("E04_res96_ce", copy.deepcopy(self.teacher), self.mid, kd=False)
@@ -892,13 +822,10 @@ class Runner:
         m, s = self._train("E05_res64_kd", copy.deepcopy(self.teacher), self.small, kd=True)
         measure(self.store, self.data, self.cfg, exp="E05", name="E05_res64_kd_fp32", methods="6+3",
                 model=m, float_ref=m, size=self.small, precision="fp32", train_seconds=s)
-        self._save_float(m, "E05_res64_kd_fp32")
+        self._keep(m, "E05_res64_kd_fp32")
 
     def e06(self):
-        self._int8("E06", "E06_res64_kd_int8", "6+3+1", self._load_float("E05_res64_kd_fp32", "E06"), self.small)
-
-    def e07(self):
-        self._prune_exp("E07", 0.5, kd=False)
+        self._int8("E06", "E06_res64_kd_int8", "6+3+1", self._get("E05_res64_kd_fp32", "E06"), self.small)
 
     def e08(self):
         self._prune_exp("E08", 0.3, kd=True)
@@ -910,7 +837,7 @@ class Runner:
         self._prune_exp("E10", 0.7, kd=True)
 
     def e11(self):
-        base = self._load_float("E05_res64_kd_fp32", "E11")
+        base = self._get("E05_res64_kd_fp32", "E11")
         target, _ = profile(prune_channels(base, 0.5, self.small), self.small, 4)
         lr_model, factor = lowrank_decompose(base, target, self.small)
         got, _ = profile(lr_model, self.small, 4)
@@ -921,61 +848,47 @@ class Runner:
         measure(self.store, self.data, self.cfg, exp="E11", name="E11_lowrank_kd_fp32", methods="6+3+5",
                 model=lr_model, float_ref=lr_model, size=self.small, precision="fp32", train_seconds=s,
                 notes=f"SVD factor={factor:.2f}; target={target:.1f} MMAC; val before recovery={before:.2f}%")
-        self._save_float(lr_model, "E11_lowrank_kd_fp32")
+        self._keep(lr_model, "E11_lowrank_kd_fp32")
         self._int8("E11", "E11_lowrank_kd_int8", "6+3+5+1", lr_model, self.small)
 
     def e12(self):
-        cands = {"E08": "E08_prune30_kd", "E09": "E09_prune50_kd", "E10": "E10_prune70_kd", "E11": "E11_lowrank_kd"}
-        r = self.store.rows
-        if self.cfg.qat_source == "auto":
-            drops = {e: r[f"{b}_fp32"]["val_acc"] - r[f"{b}_int8"]["val_acc"]
-                     for e, b in cands.items() if f"{b}_fp32" in r and f"{b}_int8" in r}
-            if not drops:
-                raise RuntimeError("E12 needs at least one of E08-E11 first.")
-            src = max(drops, key=drops.get)  # QAT is most informative where PTQ hurts most
-            log.info("  QAT source (largest PTQ drop on val): %s  drops=%s", src,
-                     {k: round(v, 2) for k, v in drops.items()})
-        else:
-            src = self.cfg.qat_source
-        base = cands[src]
-        fp32 = self._load_float(f"{base}_fp32", "E12")
+        """QAT on the low-rank model of E11: the selected method (Method 1)."""
+        base = "E11_lowrank_kd"
+        fp32 = self._get(f"{base}_fp32", "E12")
         prepared = prepare_qat(fp32, self.small, self.cfg)
         freeze = max(1, int(self.cfg.epochs_qat * 0.6))
-        prepared, s = self._train(f"E12_qat_{src}", prepared, self.small, kd=True, epochs=self.cfg.epochs_qat,
+        prepared, s = self._train("E12_qat_E11", prepared, self.small, kd=True, epochs=self.cfg.epochs_qat,
                                   lr=self.cfg.lr_qat, amp=False, qat_freeze=freeze)
         q = convert_qat(prepared)
-        name = f"E12_qat_{base.split('_', 1)[1]}_int8"
-        methods = r.get(f"{base}_int8", {}).get("methods", "").replace("+1", "") + "+QAT"
-        measure(self.store, self.data, self.cfg, exp="E12", name=name, methods=methods, model=q,
+        name = "E12_qat_lowrank_kd_int8"
+        measure(self.store, self.data, self.cfg, exp="E12", name=name, methods="6+3+5+QAT", model=q,
                 float_ref=fp32, size=self.small, precision="int8", train_seconds=s,
                 notes=f"source={base}_int8; QAT {self.cfg.epochs_qat} epochs, observers frozen from epoch {freeze + 1}")
-        self._save_int8(q, self.small, name)
 
-    # extra ablations (second run) ----------------------------------------- #
+    # checks behind the selection ------------------------------------------ #
     def _lowrank_target(self, base: nn.Module) -> float:
         """Same MAC target as E11: the compute of the 50%-pruned model."""
         return profile(prune_channels(base, 0.5, self.small), self.small, 4)[0]
 
     def e13(self):
         """E12 without any distillation: CE-only lineage (E03), CE recovery, CE QAT."""
-        base = self._load_float("E03_res64_ce_fp32", "E13")
+        base = self._get("E03_res64_ce_fp32", "E13")
         m, s, notes = self._lowrank("E13_lowrank_ce", base, self._lowrank_target(base), self.small, kd=False)
         measure(self.store, self.data, self.cfg, exp="E13", name="E13_lowrank_ce_fp32", methods="6+5",
                 model=m, float_ref=m, size=self.small, precision="fp32", train_seconds=s,
                 notes=notes + "; base=E03 (no distillation anywhere)")
-        self._save_float(m, "E13_lowrank_ce_fp32")
         self._int8("E13", "E13_lowrank_ce_int8", "6+5+1", m, self.small)
         self._qat("E13", "E13_qat_lowrank_ce_int8", "6+5+QAT", m, self.small, kd=False)
 
     def e14(self):
         """QAT on the 30%-pruned model (E08), so both top candidates get QAT."""
-        fp32 = self._load_float("E08_prune30_kd_fp32", "E14")
+        fp32 = self._get("E08_prune30_kd_fp32", "E14")
         self._qat("E14", "E14_qat_prune30_kd_int8", "6+3+2+QAT", fp32, self.small, kd=True,
                   notes=f"source=E08_prune30_kd_fp32; QAT {self.cfg.epochs_qat} epochs, KD")
 
     def e15(self):
         """Repeat the recovery training of both top candidates with other seeds."""
-        base = self._load_float("E05_res64_kd_fp32", "E15")
+        base = self._get("E05_res64_kd_fp32", "E15")
         target = self._lowrank_target(base)
         for seed in self.cfg.repeat_seeds:
             log.info("  --- seed %d ---", seed)
@@ -987,58 +900,23 @@ class Runner:
                     notes=f"repeat of E08_prune30_kd_int8; seed={seed}")
             m, _, _ = self._lowrank(f"E15_lowrank_kd_s{seed}", base, target, self.small, kd=True, seed=seed)
             self._qat("E15", f"E15_qat_lowrank_kd_s{seed}_int8", "6+3+5+QAT", m, self.small, kd=True,
-                      seed=seed, save=False, notes=f"repeat of E12_qat_lowrank_kd_int8; seed={seed}")
+                      seed=seed, notes=f"repeat of E12_qat_lowrank_kd_int8; seed={seed}")
 
-    def e16(self):
-        """30% pruning without any distillation (CE-only lineage from E03)."""
-        self._prune_exp("E16", 0.3, kd=False, base_name="E03_res64_ce_fp32")
-
-    def e17(self):
-        """Low-rank at the compute of E08 (30% pruning), with KD, PTQ and QAT."""
-        base = self._load_float("E05_res64_kd_fp32", "E17")
-        target = profile(prune_channels(base, 0.3, self.small), self.small, 4)[0]
-        m, s, notes = self._lowrank("E17_lowrank68_kd", base, target, self.small, kd=True)
-        measure(self.store, self.data, self.cfg, exp="E17", name="E17_lowrank68_kd_fp32", methods="6+3+5",
-                model=m, float_ref=m, size=self.small, precision="fp32", train_seconds=s, notes=notes)
-        self._save_float(m, "E17_lowrank68_kd_fp32")
-        self._int8("E17", "E17_lowrank68_kd_int8", "6+3+5+1", m, self.small)
-        self._qat("E17", "E17_qat_lowrank68_kd_int8", "6+3+5+QAT", m, self.small, kd=True)
-
-    def e18(self):
-        """96x96 input: KD fine-tuning, then the same low-rank ranks as E11/E12, PTQ and QAT."""
-        base, s0 = self._train("E18_res96_kd", copy.deepcopy(self.teacher), self.mid, kd=True)
-        measure(self.store, self.data, self.cfg, exp="E18", name="E18_res96_kd_fp32", methods="6 (96)+3",
-                model=base, float_ref=base, size=self.mid, precision="fp32", train_seconds=s0)
-        e11 = self._load_float("E11_lowrank_kd_fp32", "E18")
-        target = profile(e11, self.mid, 4)[0]  # E11's ranks evaluated at 96x96
-        m, s, notes = self._lowrank("E18_res96_lowrank_kd", base, target, self.mid, kd=True)
-        measure(self.store, self.data, self.cfg, exp="E18", name="E18_res96_lowrank_kd_fp32",
-                methods="6 (96)+3+5", model=m, float_ref=m, size=self.mid, precision="fp32",
-                train_seconds=s, notes=notes)
-        self._save_float(m, "E18_res96_lowrank_kd_fp32")
-        self._int8("E18", "E18_res96_lowrank_kd_int8", "6 (96)+3+5+1", m, self.mid)
-        self._qat("E18", "E18_qat_res96_lowrank_kd_int8", "6 (96)+3+5+QAT", m, self.mid, kd=True)
-
-    def e19(self):
-        """50% pruning with twice the recovery epochs: was E09 undertrained?"""
-        self._prune_exp("E19", 0.5, kd=True, epochs=2 * self.cfg.epochs, suffix="_20ep")
-
-    # final checks (labels only, since distillation showed no significant effect) -- #
     def e20(self):
         """64x64 + 30% pruning + QAT without any distillation (counterpart of E14)."""
         self._prune_exp("E20", 0.3, kd=False, base_name="E03_res64_ce_fp32")
         self._qat("E20", "E20_qat_prune30_ce_int8", "6+2+QAT",
-                  self._load_float("E20_prune30_ce_fp32", "E20"), self.small, kd=False)
+                  self._get("E20_prune30_ce_fp32", "E20"), self.small, kd=False)
 
     def _res96_ce_base(self) -> nn.Module:
         """96x96 model fine-tuned with labels only; trained once and reused by E21/E22."""
         name = "E21_res96_ce_fp32"
-        if (self.models / f"{name}.pt").exists():
-            return self._load_float(name, "E21/E22")
+        if name in self.cache:
+            return self._get(name, "E21/E22")
         m, s = self._train("E21_res96_ce", copy.deepcopy(self.teacher), self.mid, kd=False)
         measure(self.store, self.data, self.cfg, exp="E21", name=name, methods="6 (96)",
                 model=m, float_ref=m, size=self.mid, precision="fp32", train_seconds=s)
-        self._save_float(m, name)
+        self._keep(m, name)
         return m
 
     def e21(self):
@@ -1048,7 +926,6 @@ class Runner:
         p, s = self._train("E21_res96_prune30_ce", p, self.mid, kd=False)
         measure(self.store, self.data, self.cfg, exp="E21", name="E21_res96_prune30_ce_fp32",
                 methods="6 (96)+2", model=p, float_ref=p, size=self.mid, precision="fp32", train_seconds=s)
-        self._save_float(p, "E21_res96_prune30_ce_fp32")
         self._qat("E21", "E21_qat_res96_prune30_ce_int8", "6 (96)+2+QAT", p, self.mid, kd=False)
 
     def e22(self):
@@ -1059,14 +936,13 @@ class Runner:
         measure(self.store, self.data, self.cfg, exp="E22", name="E22_res96_lowrank_ce_fp32",
                 methods="6 (96)+5", model=m, float_ref=m, size=self.mid, precision="fp32",
                 train_seconds=s, notes=notes)
-        self._save_float(m, "E22_res96_lowrank_ce_fp32")
         self._qat("E22", "E22_qat_res96_lowrank_ce_int8", "6 (96)+5+QAT", m, self.mid, kd=False)
 
     def e23(self):
         """64x64 + 50% pruning + QAT, labels only: pruning vs low-rank at equal compute."""
-        self._prune_exp("E23", 0.5, kd=False, base_name="E03_res64_ce_fp32")
+        self._prune_exp("E23", 0.5, kd=False, base_name="E03_res64_ce_fp32", ptq=False)
         self._qat("E23", "E23_qat_prune50_ce_int8", "6+2+QAT",
-                  self._load_float("E23_prune50_ce_fp32", "E23"), self.small, kd=False)
+                  self._get("E23_prune50_ce_fp32", "E23"), self.small, kd=False)
 
     def run(self) -> None:
         order = sorted(set(self.cfg.experiments))
@@ -1077,7 +953,7 @@ class Runner:
             t0 = time.time()
             getattr(self, f"e{e:02d}")()
             log.info("  E%02d done in %.1f min", e, (time.time() - t0) / 60)
-        make_reports(self.store, self.data.classes)
+        make_reports(self.store)
         log.info("All done in %.1f min. Results in %s", (time.time() - t_all) / 60, self.out.resolve())
         print_summary(self.store)
 
@@ -1093,8 +969,8 @@ def print_summary(store: Store) -> None:
 def parse_args() -> Config:
     d = Config()
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--experiments", nargs="+", type=int, default=d.experiments, choices=range(1, 24),
-                   metavar="N", help="experiment numbers 1-23 (default: 1-12)")
+    p.add_argument("--experiments", nargs="+", type=int, default=d.experiments, choices=EXPERIMENTS,
+                   metavar="N", help=f"experiment numbers, any of {EXPERIMENTS} (default: all)")
     p.add_argument("--checkpoint", default=d.checkpoint)
     p.add_argument("--data-root", default=d.data_root)
     p.add_argument("--out-dir", default=d.out_dir)
@@ -1105,7 +981,6 @@ def parse_args() -> Config:
     p.add_argument("--lr-qat", type=float, default=d.lr_qat)
     p.add_argument("--no-amp", action="store_true", help="disable mixed precision")
     p.add_argument("--quant-backend", default=d.quant_backend, choices=["x86", "fbgemm", "qnnpack"])
-    p.add_argument("--qat-source", default=d.qat_source, choices=["auto", "E08", "E09", "E10", "E11"])
     p.add_argument("--latency-threads", type=int, default=d.latency_threads)
     p.add_argument("--seed", type=int, default=d.seed)
     p.add_argument("--smoke", action="store_true", help="quick end-to-end test on fake data")
@@ -1113,7 +988,7 @@ def parse_args() -> Config:
     return Config(checkpoint=a.checkpoint, data_root=a.data_root, out_dir=a.out_dir,
                   experiments=a.experiments, epochs=a.epochs, epochs_qat=a.epochs_qat,
                   batch_size=a.batch_size, lr=a.lr, lr_qat=a.lr_qat, amp=not a.no_amp,
-                  quant_backend=a.quant_backend, qat_source=a.qat_source,
+                  quant_backend=a.quant_backend,
                   latency_threads=a.latency_threads, seed=a.seed, smoke=a.smoke)
 
 

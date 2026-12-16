@@ -1,0 +1,4 @@
+*.pt
+data/
+final_model/
+__pycache__/
